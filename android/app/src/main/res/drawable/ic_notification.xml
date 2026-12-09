@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bildirim çubuğu simgesi (tek renk yaprak) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6"
+        android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M30,82 L20,92"/>
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M30,82 C26,46 50,18 96,14 C96,58 70,86 30,82 Z M44,58 L56,70 L78,42 L72,37 L56,58 L50,52 Z"/>
+</vector>
