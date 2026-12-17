@@ -169,6 +169,7 @@ class LongTask {
     required this.deadline,
     required this.createdDate,
     this.completedDate,
+    this.failedDate,
   });
 
   final int? id;
@@ -178,7 +179,12 @@ class LongTask {
   final String createdDate;
   final String? completedDate;
 
+  /// Başarısız sayılıp kapatıldığı gün.
+  final String? failedDate;
+
   bool get isCompleted => completedDate != null;
+  bool get isFailed => failedDate != null;
+  bool get isClosed => isCompleted || isFailed;
 
   LongTask copyWith({String? title, String? note, String? deadline}) => LongTask(
         id: id,
@@ -187,6 +193,7 @@ class LongTask {
         deadline: deadline ?? this.deadline,
         createdDate: createdDate,
         completedDate: completedDate,
+        failedDate: failedDate,
       );
 
   Map<String, Object?> toMap() => {
@@ -196,6 +203,7 @@ class LongTask {
         'deadline': deadline,
         'created_date': createdDate,
         'completed_date': completedDate,
+        'failed_date': failedDate,
       };
 
   factory LongTask.fromMap(Map<String, Object?> m) => LongTask(
@@ -205,6 +213,7 @@ class LongTask {
         deadline: m['deadline'] as String,
         createdDate: m['created_date'] as String,
         completedDate: m['completed_date'] as String?,
+        failedDate: m['failed_date'] as String?,
       );
 }
 
@@ -218,6 +227,7 @@ class Milestone {
     this.sort = 0,
     this.doneDate,
     this.doneMinutes,
+    this.failedDate,
   });
 
   final int? id;
@@ -229,7 +239,10 @@ class Milestone {
   final String? doneDate;
   final int? doneMinutes;
 
+  final String? failedDate;
+
   bool get isDone => doneDate != null;
+  bool get isFailed => failedDate != null;
   double get credit => calcCredit(difficulty, minutes);
 
   Milestone copyWith({String? title, Difficulty? difficulty, int? minutes}) =>
@@ -242,6 +255,7 @@ class Milestone {
         sort: sort,
         doneDate: doneDate,
         doneMinutes: doneMinutes,
+        failedDate: failedDate,
       );
 
   Map<String, Object?> toMap() => {
@@ -253,6 +267,7 @@ class Milestone {
         'sort': sort,
         'done_date': doneDate,
         'done_minutes': doneMinutes,
+        'failed_date': failedDate,
       };
 
   factory Milestone.fromMap(Map<String, Object?> m) => Milestone(
@@ -264,6 +279,7 @@ class Milestone {
         sort: m['sort'] as int,
         doneDate: m['done_date'] as String?,
         doneMinutes: m['done_minutes'] as int?,
+        failedDate: m['failed_date'] as String?,
       );
 }
 
@@ -280,6 +296,10 @@ class LongTaskView {
   double get totalCredit => milestones.fold(0.0, (s, m) => s + m.credit);
   double get bonus => longTaskBonus(totalCredit);
   double get latePenalty => longTaskLatePenalty(totalCredit);
+  /// Görevden şimdi vazgeçilirse düşülecek kredi.
+  double get failPenalty => longTaskFailPenalty(milestones
+      .where((m) => !m.isDone && !m.isFailed)
+      .fold(0.0, (s, m) => s + m.credit));
   double get progress =>
       milestones.isEmpty ? (task.isCompleted ? 1 : 0) : doneCount / milestones.length;
 }
@@ -371,6 +391,8 @@ class DayItem {
   final Task task;
   final Completion? completion;
   bool get isDone => completion?.status == CompletionStatus.done;
+  bool get isFailed => completion?.status == CompletionStatus.missed;
+  bool get isOpen => completion == null;
 }
 
 class CloseResult {

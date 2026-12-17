@@ -7,6 +7,7 @@ import '../core/dates.dart';
 import '../data/models.dart';
 import '../l10n/strings.dart';
 import '../state/app_state.dart';
+import 'habit_calendar_page.dart';
 import 'theme.dart';
 import 'today_page.dart' show dayTitle;
 import 'widgets.dart';
@@ -140,7 +141,16 @@ class _ReportsPageState extends State<ReportsPage> {
       }
     }
     return Scaffold(
-      appBar: AppBar(title: Text(S.reportsTitle)),
+      appBar: AppBar(
+        title: Text(S.reportsTitle),
+        actions: [
+          IconButton(
+            tooltip: S.habitCalendar,
+            onPressed: () => openHabitCalendar(context),
+            icon: const Icon(Icons.calendar_month_outlined),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(

@@ -1,7 +1,7 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-const dbVersion = 2;
+const dbVersion = 4;
 
 /// Telefon içindeki yerel SQLite dosyasını açar. Sunucu yoktur.
 /// [version] sadece testlerde eski sürümden yükseltmeyi denemek için verilir.
@@ -17,9 +17,13 @@ Future<Database> openMintoDb(
       onCreate: (db, version) async {
         await _createV1(db);
         if (version >= 2) await _upgradeToV2(db);
+        if (version >= 3) await _upgradeToV3(db);
+        if (version >= 4) await _upgradeToV4(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _upgradeToV2(db);
+        if (oldVersion < 3 && newVersion >= 3) await _upgradeToV3(db);
+        if (oldVersion < 4 && newVersion >= 4) await _upgradeToV4(db);
       },
     ),
   );
@@ -104,3 +108,45 @@ Future<void> _upgradeToV2(Database db) async {
     )''');
   await db.execute('CREATE INDEX idx_journal_date ON journal(date)');
 }
+
+/// 3. sürüm: kredi ile alınan bahçe bitkileri ve kendi ödüllerin; uzun
+/// görev ve adımlarda "başarısız" işareti.
+Future<void> _upgradeToV3(Database db) async {
+  await db.execute('ALTER TABLE long_tasks ADD COLUMN failed_date TEXT');
+  await db.execute('ALTER TABLE milestones ADD COLUMN failed_date TEXT');
+  await db.execute('''
+    CREATE TABLE garden (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      species TEXT NOT NULL,
+      plot INTEGER NOT NULL UNIQUE,
+      planted_at TEXT NOT NULL
+    )''');
+  await db.execute('''
+    CREATE TABLE rewards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      price INTEGER NOT NULL
+    )''');
+}
+
+/// 4. sürüm: bahçenin yerini tek tek yetiştirilen ağaçlar aldı. Bahçeye
+/// harcanan kredi geri verilir.
+Future<void> _upgradeToV4(Database db) async {
+  await refundGarden(db);
+  await db.execute('DROP TABLE garden');
+  await db.execute('''
+    CREATE TABLE trees (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL,
+      seed INTEGER NOT NULL,
+      golden INTEGER NOT NULL DEFAULT 0,
+      stage INTEGER NOT NULL,
+      paid_at TEXT NOT NULL,
+      planted_date TEXT NOT NULL,
+      finished_date TEXT
+    )''');
+}
+
+/// Eski bahçe alışverişlerini defterden siler (yedekten de gelebilirler).
+Future<void> refundGarden(DatabaseExecutor db) =>
+    db.delete('ledger', where: "kind = 'spend' AND reason LIKE 'Bahçe: %'");

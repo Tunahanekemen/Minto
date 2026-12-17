@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import '../core/pomodoro.dart';
+
 /// All user-visible text, in Turkish and English side by side.
 ///
 /// Use the global [S] anywhere (widgets, notifications, reports). The language
@@ -108,6 +110,162 @@ class Strings {
       'This backup comes from a newer version of the app. Update Minto first.');
   String get backupUnreadable => _t('Dosya okunamadı: geçerli bir yedek değil.',
       'Could not read the file: it is not a valid backup.');
+
+  // ---------- pomodoro ----------
+  String phaseName(PhaseKind k) => switch (k) {
+        PhaseKind.work => _t('Çalışma', 'Focus'),
+        PhaseKind.shortBreak => _t('Kısa mola', 'Short break'),
+        PhaseKind.longBreak => _t('Uzun mola', 'Long break'),
+      };
+  String get start => _t('Başlat', 'Start');
+  String get pause => _t('Duraklat', 'Pause');
+  String get resume => _t('Sürdür', 'Resume');
+  String get reset => _t('Sıfırla', 'Reset');
+  String get skipPhase => _t('Aşamayı atla', 'Skip phase');
+  String get pomoPaused => _t('duraklatıldı', 'paused');
+  String pomoCardIdle(int work, int rest) => _t(
+      '$work dk çalışma · $rest dk mola', '$work min focus · $rest min break');
+  String pomoRound(int n, int of) => _t('$n. tur / $of', 'Round $n of $of');
+  String get pomoDurations => _t('Süreler', 'Durations');
+  String get pomoRounds => _t('Uzun molaya kadar tur', 'Rounds before long break');
+  String get pomoAutoNext => _t('Otomatik devam et', 'Continue automatically');
+  String get pomoAutoNextHint => _t('Aşama bitince sıradaki kendiliğinden başlar.',
+      'The next phase starts on its own.');
+  String get pomoAlertLabel => _t('Süre bitince', 'When time is up');
+  String pomoAlert(PomodoroAlert a) => switch (a) {
+        PomodoroAlert.alarm => reminderAlarm,
+        PomodoroAlert.sound => reminderNotify,
+        PomodoroAlert.vibrate => _t('Titreşim', 'Vibrate'),
+        PomodoroAlert.silent => _t('Sessiz', 'Silent'),
+      };
+  String pomoAlertHint(PomodoroAlert a) => switch (a) {
+        PomodoroAlert.alarm => _t(
+            'Telefon sessizdeyken de çalar; kapatmazsan 1 dakika sürer.',
+            'Rings even on silent; stops by itself after 1 minute.'),
+        PomodoroAlert.sound => _t('Kısa bir bildirim sesi ve titreşim.',
+            'A short notification sound and vibration.'),
+        PomodoroAlert.vibrate =>
+          _t('Ses yok, yalnızca titreşim.', 'No sound, vibration only.'),
+        PomodoroAlert.silent => _t('Yalnızca sessiz bir bildirim.',
+            'Just a silent notification.'),
+      };
+  String get pomoSleepMode => _t('Uyku modu', 'Sleep mode');
+  String get pomoShowInSleep =>
+      _t('Sayaç ekranda görünsün', 'Keep the timer on screen');
+  String get pomoShowInSleepOn => _t(
+      'Sayaç sayfası açıkken ekran kapanmaz; 30 saniye sonra kararıp yalnızca sayaç kalır. Kilit ekranında da görünür.',
+      'While this page is open the screen stays on; after 30 seconds it goes dark with only the timer. Also shown on the lock screen.');
+  String get pomoShowInSleepOff => _t(
+      'Ekran her zamanki gibi kapanır, sayaç kilit ekranında görünmez. Süre arka planda işler.',
+      'The screen turns off as usual and the timer is hidden on the lock screen. It keeps running in the background.');
+  String get sleepNow => _t('Uyku ekranına geç', 'Sleep screen');
+  String pomoRunningBody(int index, int count) =>
+      _t('Pomodoro · ${index + 1}/$count', 'Pomodoro · ${index + 1}/$count');
+  String phaseEnded(PhaseKind k) => _t(
+      '${phaseName(k)} bitti', '${phaseName(k)} is over');
+  String pomoNext(PhaseKind k, int minutes) => _t(
+      'Sırada: ${phaseName(k)} (${minutesText(minutes)})',
+      'Next: ${phaseName(k)} (${minutesText(minutes)})');
+  String get pomoCycleDone =>
+      _t('Pomodoro turu tamamlandı 🎉', 'Pomodoro cycle complete 🎉');
+  String get channelPomoTimer => _t('Pomodoro sayacı', 'Pomodoro timer');
+  String get channelPomoTimerDesc =>
+      _t('Süren sayacı gösterir.', 'Shows the running timer.');
+  String channelPomoEnd(PomodoroAlert a) =>
+      '${_t('Pomodoro uyarısı', 'Pomodoro alert')} (${pomoAlert(a)})';
+  String get channelPomoEndDesc =>
+      _t('Bir aşama bitince.', 'When a phase ends.');
+
+  // ---------- habit calendar ----------
+  String get habitCalendar => _t('Görev takvimi', 'Task calendar');
+  String get noRecurringTasks => _t(
+      'Henüz her gün ya da haftalık tekrarlayan bir görevin yok.',
+      'You have no daily or weekly repeating tasks yet.');
+  String habitSummary(int done, int total) => total == 0
+      ? _t('Bu ayda henüz kayıt yok', 'No records this month yet')
+      : _t('Bu ay $total günün $done tanesinde yaptın',
+          'Done on $done of $total days this month');
+  String habitStreak(int n) => _t('Üst üste yapılan: ${daysCount(n)}',
+      'Current run: ${daysCount(n)}');
+
+  // ---------- shop: garden and rewards ----------
+  String get shopTitle => _t('Kredi mağazası', 'Credit shop');
+  String get treeTab => _t('Ağacım', 'My tree');
+  String get rewardsTab => _t('Ödüllerim', 'My rewards');
+  String get notEnoughCredit => _t('Yeterli kredin yok.', 'Not enough credits.');
+  String get treeInfo => _t('Ağaç bilgisi', 'Tree guide');
+  String growingNow(String name) =>
+      _t('Büyüyen: $name', 'Growing now: $name');
+  String treeTotal(int cost, int hours) => _t(
+      'Toplam $cost kredi · $hours saat', '$cost credits · $hours h in total');
+  String treeInfoRow(int stage, int cost, int hours) => _t(
+      '$stage. aşama: $cost kredi · $hours saat',
+      'Stage $stage: $cost credits · $hours h');
+  String get mysteryTree => _t('Gizemli fidan', 'Mystery sapling');
+  String goldenTree(String name) => _t('Altın $name', 'Golden $name');
+  String treeStage(int n) => _t('$n. aşama / 5', 'Stage $n of 5');
+  String get noTree => _t(
+      'Bir tohum dik. Her aşama önce kredi, sonra görev süresi ister. Türü üçüncü aşamada belli olur.',
+      'Plant a seed. Each stage takes credits first, then time spent on tasks. You learn its kind at stage three.');
+  String plantSeed(int cost) =>
+      _t('Tohum dik · $cost kredi', 'Plant a seed · $cost credits');
+  String treeWorked(int done, int need) => _t(
+      '${minutesText(done)} / ${minutesText(need)} görev',
+      '${minutesText(done)} / ${minutesText(need)} of tasks');
+  String treeNeeds(int left) => _t(
+      'Büyümesi için ${minutesText(left)} daha görev tamamla.',
+      'Complete ${minutesText(left)} more of tasks to grow it.');
+  String get treeReady => _t('Süre doldu, ağacın büyümeye hazır!',
+      'Time is up, your tree is ready to grow!');
+  String growTree(int cost) =>
+      _t('Büyüt · $cost kredi', 'Grow · $cost credits');
+  String get addToForest => _t('Ormana ekle', 'Add to the forest');
+  String nextNeeds(int cost, int minutes) => _t(
+      'Sonraki aşama: $cost kredi, sonra ${minutesText(minutes)} görev.',
+      'Next stage: $cost credits, then ${minutesText(minutes)} of tasks.');
+  String get treeThirsty => _t(
+      'Yaprakları soldu: dün bir görev kaçtı. Bugün bir görev tamamla.',
+      'Its leaves are fading: a task was missed yesterday. Finish one today.');
+  String forestTitle(int n) => _t('Ormanım ($n)', 'My forest ($n)');
+  String get forestEmpty => _t('Yetiştirdiğin ağaçlar burada birikecek.',
+      'The trees you grow will collect here.');
+  String treeAddedMsg(String name) =>
+      _t('$name ormanına eklendi 🎉', '$name joined your forest 🎉');
+  String treeDates(String from, String to) =>
+      _t('Dikildi: $from\nYetişti: $to', 'Planted: $from\nGrown: $to');
+  String get rewardsEmpty => _t(
+      'Kendine ödül belirle: "1 bölüm dizi", "sevdiğin bir tatlı", "1 saat oyun"… Kredin yetince al ve keyfini çıkar.',
+      'Set your own rewards: "one episode", "a favourite dessert", "an hour of games"… Buy them when you have the credits and enjoy.');
+  String get addReward => _t('Ödül ekle', 'Add a reward');
+  String get editReward => _t('Ödülü düzenle', 'Edit reward');
+  String get rewardName => _t('Ödül', 'Reward');
+  String get rewardNameHint => _t('1 bölüm dizi', 'One episode');
+  String get rewardPrice => _t('Fiyatı (kredi)', 'Price (credits)');
+  String rewardMissing(int price, double missing) => _t(
+      '${creditsChip(price.toDouble())} · ${_p(missing)} kredi daha lazım',
+      '${creditsChip(price.toDouble())} · ${_p(missing)} more needed');
+  String get buy => _t('Al', 'Buy');
+  String buyRewardConfirm(int price) => _t(
+      '$price kredi harcanacak.', 'This will spend $price credits.');
+  String rewardBought(String title) =>
+      _t('"$title" senin. Keyfini çıkar! 🎉', '"$title" is yours. Enjoy! 🎉');
+  String get purchaseHistory => _t('Aldıklarım', 'Bought');
+  String get undo => _t('Geri al', 'Undo');
+  String deleteRewardConfirm(String title) =>
+      _t('"$title" ödülü silinsin mi?', 'Delete the reward "$title"?');
+
+  // ---------- failed ----------
+  String get reopenFailed => _t('Yeniden aç (ceza geri verilir)',
+      'Reopen (the penalty is returned)');
+  String get markFailed => _t('Başarısız', 'Failed');
+  String get failedHeader => _t('Başarısız', 'Failed');
+  String failedOn(String date) =>
+      _t('Başarısız sayıldı: $date', 'Marked as failed on $date');
+  String failTaskMsg(String title, double penalty) => _t(
+      '"$title" başarısız sayılıp kapatılacak ve ${_p(penalty)} kredi düşecek. İstersen sonra yeniden açabilirsin.',
+      '"$title" will be closed as failed and ${_p(penalty)} credits will be taken. You can reopen it later.');
+  String reportFailedLine(int count, String names) =>
+      _t('Başarısız ($count): $names', 'Failed ($count): $names');
 
   // ---------- helpers ----------
   String _p(double x) {

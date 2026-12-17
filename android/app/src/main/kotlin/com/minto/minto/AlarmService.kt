@@ -39,6 +39,7 @@ class AlarmService : Service() {
         private const val GROUP_RING = "com.minto.minto.ALARM_RING"
         private const val GROUP_AFTER = "com.minto.minto.ALARM_AFTER"
         private const val RING_MS = 5 * 60 * 1000L
+        private const val POMODORO_RING_MS = 60 * 1000L
         private const val COLOR = 0xFF2E9E6A.toInt()
 
         @Volatile
@@ -127,7 +128,7 @@ class AlarmService : Service() {
                 .setContentIntent(open)
                 .setAutoCancel(true)
             if (!fallback) b.setGroup(GROUP_AFTER)
-            if (a.payload.isNotEmpty()) {
+            if (a.payload.isNotEmpty() && !a.isPomodoro) {
                 val done = broadcast(c, AlarmReceiver.ACTION_AFTER_COMPLETE, id) {
                     putExtra("payload", a.payload)
                     putExtra("notif", id)
@@ -201,12 +202,13 @@ class AlarmService : Service() {
         } catch (e: Exception) {
             getSystemService(NotificationManager::class.java).notify(RING_ID, n)
         }
+        val ringFor = if (a.isPomodoro) POMODORO_RING_MS else RING_MS
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "minto:alarm")
-            .apply { acquire(RING_MS + 30_000) }
+            .apply { acquire(ringFor + 30_000) }
         startSound()
         startVibration()
-        handler.postDelayed(timeout, RING_MS)
+        handler.postDelayed(timeout, ringFor)
     }
 
     private fun ringNotification(a: AlarmSpec): Notification {
@@ -218,7 +220,7 @@ class AlarmService : Service() {
         )
         val done = broadcast(this, AlarmReceiver.ACTION_RING_COMPLETE, 2)
         val stop = broadcast(this, AlarmReceiver.ACTION_RING_DISMISS, 3)
-        return Notification.Builder(this, CH_RING)
+        val b = Notification.Builder(this, CH_RING)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(COLOR)
             .setContentTitle("⏰ ${a.title}")
@@ -234,9 +236,9 @@ class AlarmService : Service() {
             .setContentIntent(full)
             .setFullScreenIntent(full, true)
             .setDeleteIntent(stop)
-            .addAction(action(this, AlarmStore.label(this, "done", "Done"), done))
-            .addAction(action(this, AlarmStore.label(this, "dismiss", "Dismiss"), stop))
-            .build()
+        if (!a.isPomodoro) b.addAction(action(this, AlarmStore.label(this, "done", "Done"), done))
+        b.addAction(action(this, AlarmStore.label(this, "dismiss", "Dismiss"), stop))
+        return b.build()
     }
 
     private fun startSound() {
@@ -309,7 +311,8 @@ class AlarmService : Service() {
         stopRinging()
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(RING_ID)
-        if (leave && a != null) postAfter(this, a, missed)
+        // Kapatılan pomodoro uyarısı geride bildirim bırakmaz.
+        if (leave && a != null && (missed || !a.isPomodoro)) postAfter(this, a, missed)
         AlarmActivity.closeAll()
         stopSelf()
     }

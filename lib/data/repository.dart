@@ -1,10 +1,21 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:sqflite/sqflite.dart';
 
 import '../core/credit.dart';
 import '../core/dates.dart';
+import '../core/pomodoro.dart';
+import '../core/rewards.dart';
+import '../core/tree.dart';
 import '../l10n/strings.dart';
-import 'database.dart' show dbVersion;
+import 'database.dart' show dbVersion, refundGarden;
 import 'models.dart';
+
+/// Harcamak için yeterli kredi yok.
+class NotEnoughCredit implements Exception {
+  const NotEnoughCredit();
+}
 
 class Repo {
   Repo(this.db, {DateTime Function()? clock}) : clock = clock ?? DateTime.now;
@@ -27,6 +38,30 @@ class Repo {
   Future<void> setMeta(String key, String value, [DatabaseExecutor? ex]) =>
       (ex ?? db).insert('meta', {'key': key, 'value': value},
           conflictAlgorithm: ConflictAlgorithm.replace);
+
+  // ---------- pomodoro ----------
+
+  Future<Map<String, Object?>> _jsonMeta(String key) async {
+    final v = await getMeta(key);
+    if (v == null) return const {};
+    try {
+      return Map<String, Object?>.from(jsonDecode(v) as Map);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<PomodoroSettings> pomodoroSettings() async =>
+      PomodoroSettings.fromJson(await _jsonMeta('pomo_settings'));
+
+  Future<PomodoroState> pomodoroState() async =>
+      PomodoroState.fromJson(await _jsonMeta('pomo_state'));
+
+  Future<void> savePomodoroSettings(PomodoroSettings s) =>
+      setMeta('pomo_settings', jsonEncode(s.toJson()));
+
+  Future<void> savePomodoroState(PomodoroState s) =>
+      setMeta('pomo_state', jsonEncode(s.toJson()));
 
   // ---------- görevler ----------
 
@@ -126,10 +161,38 @@ class Repo {
     });
   }
 
-  /// İşareti geri alır; kazanılan kredi de geri alınır (ledger cascade).
+  /// Bugünkü görevi gün bitmeden "başarısız" sayar: kaçırılmış gibi ceza
+  /// yazılır. Tek seferlik görev ertesi güne taşınmaz.
+  Future<void> fail(Task t) async {
+    final p = missPenalty(t.credit);
+    await db.transaction((txn) async {
+      final existing = await txn.query('completions',
+          where: 'task_id = ? AND date = ?', whereArgs: [t.id, today]);
+      if (existing.isNotEmpty) return;
+      final cid = await txn.insert('completions', {
+        'task_id': t.id,
+        'date': today,
+        'status': CompletionStatus.missed.name,
+        'credit_delta': -p,
+        'minutes': t.minutes,
+        'at': _now,
+      });
+      await txn.insert('ledger', {
+        'date': today,
+        'delta': -p,
+        'reason': 'Başarısız: ${t.title}',
+        'kind': 'miss',
+        'task_id': t.id,
+        'completion_id': cid,
+        'at': _now,
+      });
+    });
+  }
+
+  /// Bugünkü işareti (tamamlandı ya da başarısız) geri alır; kredi hareketi
+  /// de geri alınır (ledger cascade).
   Future<void> uncomplete(Task t) => db.delete('completions',
-      where: 'task_id = ? AND date = ? AND status = ?',
-      whereArgs: [t.id, today, CompletionStatus.done.name]);
+      where: 'task_id = ? AND date = ?', whereArgs: [t.id, today]);
 
   Future<double> balance() async => asCredit(
       (await db.rawQuery('SELECT COALESCE(SUM(delta), 0) AS s FROM ledger'))
@@ -193,8 +256,9 @@ class Repo {
         final overdue = await txn.rawQuery('''
           SELECT lt.id, lt.title FROM long_tasks lt
           WHERE lt.deadline < ? AND lt.created_date <= ?
-            AND (lt.completed_date IS NULL OR lt.completed_date > ?)''',
-            [day, day, day]);
+            AND (lt.completed_date IS NULL OR lt.completed_date > ?)
+            AND (lt.failed_date IS NULL OR lt.failed_date > ?)''',
+            [day, day, day, day]);
         for (final r in overdue) {
           final ms = await _milestonesOf(r['id'] as int, txn);
           final p = longTaskLatePenalty(ms.fold(0.0, (s, m) => s + m.credit));
@@ -229,9 +293,10 @@ class Repo {
   /// Aktif olanlar bitiş tarihine göre, bitenler en yeni önce.
   Future<List<LongTaskView>> longTasks() async {
     final rows = await db.query('long_tasks',
-        orderBy: 'completed_date IS NOT NULL, '
-            'CASE WHEN completed_date IS NULL THEN deadline END, '
-            'completed_date DESC, id');
+        orderBy: 'COALESCE(completed_date, failed_date) IS NOT NULL, '
+            'CASE WHEN COALESCE(completed_date, failed_date) IS NULL '
+            'THEN deadline END, '
+            'COALESCE(completed_date, failed_date) DESC, id');
     final earnedRows = await db.rawQuery(
         'SELECT long_task_id, SUM(delta) AS s FROM ledger '
         'WHERE long_task_id IS NOT NULL GROUP BY long_task_id');
@@ -296,7 +361,8 @@ class Repo {
     await db.transaction((txn) async {
       final changed = await txn.update(
           'milestones', {'done_date': today, 'done_minutes': minutes ?? m.minutes},
-          where: 'id = ? AND done_date IS NULL', whereArgs: [m.id]);
+          where: 'id = ? AND done_date IS NULL AND failed_date IS NULL',
+          whereArgs: [m.id]);
       if (changed == 0) return;
       await txn.insert('ledger', {
         'date': today,
@@ -319,13 +385,63 @@ class Repo {
     });
   }
 
+  /// Adımı başarısız sayar; kaçırılan görev gibi kredi düşer.
+  Future<void> failMilestone(Milestone m) async {
+    await db.transaction((txn) async {
+      final changed = await txn.update('milestones', {'failed_date': today},
+          where: 'id = ? AND done_date IS NULL AND failed_date IS NULL',
+          whereArgs: [m.id]);
+      if (changed == 0) return;
+      await txn.insert('ledger', {
+        'date': today,
+        'delta': -missPenalty(m.credit),
+        'reason': 'Başarısız adım: ${m.title}',
+        'kind': 'miss',
+        'long_task_id': m.longTaskId,
+        'milestone_id': m.id,
+        'at': _now,
+      });
+    });
+  }
+
+  Future<void> unfailMilestone(Milestone m) async {
+    await db.transaction((txn) async {
+      await txn.update('milestones', {'failed_date': null},
+          where: 'id = ?', whereArgs: [m.id]);
+      await txn.delete('ledger',
+          where: "milestone_id = ? AND kind = 'miss'", whereArgs: [m.id]);
+    });
+  }
+
+  /// Uzun görevi başarısız sayıp kapatır: ceza yazılır, gecikme cezaları durur.
+  Future<void> failLongTask(LongTask t) async {
+    await db.transaction((txn) async {
+      final open = (await _milestonesOf(t.id!, txn))
+          .where((m) => !m.isDone && !m.isFailed);
+      final p = longTaskFailPenalty(open.fold(0.0, (s, m) => s + m.credit));
+      final changed = await txn.update('long_tasks', {'failed_date': today},
+          where: 'id = ? AND completed_date IS NULL AND failed_date IS NULL',
+          whereArgs: [t.id]);
+      if (changed == 0) return;
+      await txn.insert('ledger', {
+        'date': today,
+        'delta': -p,
+        'reason': 'Başarısız: ${t.title}',
+        'kind': 'fail',
+        'long_task_id': t.id,
+        'at': _now,
+      });
+    });
+  }
+
   /// Uzun görevi bitirir ve bonus kredi verir.
   Future<void> finishLongTask(LongTask t) async {
     final ms = await _milestonesOf(t.id!);
     final bonus = longTaskBonus(ms.fold(0.0, (s, m) => s + m.credit));
     await db.transaction((txn) async {
       final changed = await txn.update('long_tasks', {'completed_date': today},
-          where: 'id = ? AND completed_date IS NULL', whereArgs: [t.id]);
+          where: 'id = ? AND completed_date IS NULL AND failed_date IS NULL',
+          whereArgs: [t.id]);
       if (changed == 0) return;
       await txn.insert('ledger', {
         'date': today,
@@ -338,13 +454,15 @@ class Repo {
     });
   }
 
-  /// Bitirilmiş görevi yeniden açar; bonus geri alınır.
+  /// Kapanmış görevi yeniden açar; bonus ya da başarısızlık cezası geri alınır.
   Future<void> reopenLongTask(LongTask t) async {
     await db.transaction((txn) async {
-      await txn.update('long_tasks', {'completed_date': null},
+      await txn.update(
+          'long_tasks', {'completed_date': null, 'failed_date': null},
           where: 'id = ?', whereArgs: [t.id]);
       await txn.delete('ledger',
-          where: "long_task_id = ? AND kind = 'bonus'", whereArgs: [t.id]);
+          where: "long_task_id = ? AND kind IN ('bonus', 'fail')",
+          whereArgs: [t.id]);
     });
   }
 
@@ -419,11 +537,157 @@ class Repo {
     return rows.map(JournalEntry.fromMap).toList();
   }
 
-  /// O günün net kredi hareketi.
+  /// O günün net kredi hareketi (harcamalar kazanç/kayıp sayılmaz).
   Future<double> netOn(String day) async => asCredit((await db.rawQuery(
-          'SELECT COALESCE(SUM(delta), 0) AS s FROM ledger WHERE date = ?',
+          'SELECT COALESCE(SUM(delta), 0) AS s FROM ledger '
+          "WHERE date = ? AND COALESCE(kind, '') != 'spend'",
           [day]))
       .first['s']);
+
+  // ---------- tekrarlayan görev takvimi ----------
+
+  /// Takvimi gösterilebilecek (silinmemiş) tekrarlayan görevler.
+  Future<List<Task>> recurringTasks() async {
+    final rows = await db.query('tasks',
+        where: 'recurrence != ? AND end_date IS NULL',
+        whereArgs: [Recurrence.once.name],
+        orderBy: 'id');
+    return rows.map(Task.fromMap).toList();
+  }
+
+  /// Bir görevin bütün günleri: gün → yapıldı / kaçırıldı.
+  Future<Map<String, CompletionStatus>> history(int taskId) async {
+    final rows = await db
+        .query('completions', where: 'task_id = ?', whereArgs: [taskId]);
+    return {
+      for (final r in rows)
+        r['date'] as String:
+            CompletionStatus.values.byName(r['status'] as String)
+    };
+  }
+
+  // ---------- kredi harcama ----------
+
+  Future<void> _spend(
+      DatabaseExecutor ex, int price, String reason) async {
+    final s = await ex.rawQuery('SELECT COALESCE(SUM(delta), 0) AS s FROM ledger');
+    if (asCredit(s.first['s']) < price) throw const NotEnoughCredit();
+    await ex.insert('ledger', {
+      'date': today,
+      'delta': -price,
+      'reason': reason,
+      'kind': 'spend',
+      'at': _now,
+    });
+  }
+
+  /// Ağaçlar; süre, aşama ödemesinden sonra tamamlanan görev ve adımlardan
+  /// gelir (işaret geri alınırsa süre de düşer).
+  Future<List<Tree>> _trees(String where, [DatabaseExecutor? ex]) async {
+    final rows = await (ex ?? db).rawQuery('''
+      SELECT t.*,
+        (SELECT COALESCE(SUM(COALESCE(c.minutes, m.done_minutes, m.minutes)), 0)
+           FROM ledger l
+           LEFT JOIN completions c ON c.id = l.completion_id
+           LEFT JOIN milestones m ON m.id = l.milestone_id
+          WHERE l.kind IN ('task', 'milestone') AND l.at > t.paid_at) AS worked
+      FROM trees t WHERE $where ORDER BY t.id DESC''');
+    return [
+      for (final r in rows)
+        Tree(
+          id: r['id'] as int,
+          kind: TreeKind.values.byName(r['kind'] as String),
+          seed: r['seed'] as int,
+          golden: r['golden'] == 1,
+          stage: r['stage'] as int,
+          plantedDate: r['planted_date'] as String,
+          finishedDate: r['finished_date'] as String?,
+          minutes: r['worked'] as int,
+        )
+    ];
+  }
+
+  /// Şu an büyüyen ağaç.
+  Future<Tree?> currentTree([DatabaseExecutor? ex]) async =>
+      (await _trees('t.finished_date IS NULL', ex)).firstOrNull;
+
+  /// Yetişmiş ağaçlar, en yenisi önce.
+  Future<List<Tree>> forest() => _trees('t.finished_date IS NOT NULL');
+
+  /// Yeni tohum diker (birinci aşamanın kredisiyle). Büyüyen ağaç varken
+  /// bir şey yapmaz.
+  Future<void> plantTree({Random? random}) async {
+    final r = random ?? Random();
+    await db.transaction((txn) async {
+      if (await currentTree(txn) != null) return;
+      await _spend(txn, seedCost, 'Ağaç: tohum');
+      await txn.insert('trees', {
+        'kind': TreeKind.values[r.nextInt(TreeKind.values.length)].name,
+        'seed': r.nextInt(1 << 30),
+        'golden': r.nextInt(goldenOdds) == 0 ? 1 : 0,
+        'stage': 1,
+        'paid_at': _now,
+        'planted_date': today,
+      });
+    });
+  }
+
+  /// Süresi dolan ağacı ilerletir: sıradaki aşamanın kredisini öder, son
+  /// aşamadaysa ağacı ormana ekler.
+  Future<void> advanceTree() async {
+    await db.transaction((txn) async {
+      final t = await currentTree(txn);
+      if (t == null || !t.ready) return;
+      if (t.isLastStage) {
+        await txn.update('trees', {'finished_date': today},
+            where: 'id = ?', whereArgs: [t.id]);
+        return;
+      }
+      await _spend(txn, t.nextCost!, 'Ağaç: ${t.stage + 1}. aşama');
+      await txn.update('trees', {'stage': t.stage + 1, 'paid_at': _now},
+          where: 'id = ?', whereArgs: [t.id]);
+    });
+  }
+
+  Future<List<Reward>> rewards() async {
+    final rows = await db.query('rewards', orderBy: 'price, id');
+    return rows.map(Reward.fromMap).toList();
+  }
+
+  Future<void> saveReward(Reward r) async {
+    if (r.id == null) {
+      await db.insert('rewards', r.toMap());
+    } else {
+      await db.update('rewards', r.toMap(), where: 'id = ?', whereArgs: [r.id]);
+    }
+  }
+
+  Future<void> deleteReward(Reward r) =>
+      db.delete('rewards', where: 'id = ?', whereArgs: [r.id]);
+
+  Future<void> buyReward(Reward r) =>
+      db.transaction((txn) => _spend(txn, r.price, 'Ödül: ${r.title}'));
+
+  /// Son alınan ödüller, en yenisi önce.
+  Future<List<Purchase>> purchases({int limit = 20}) async {
+    final rows = await db.query('ledger',
+        where: "kind = 'spend' AND reason LIKE 'Ödül: %'",
+        orderBy: 'id DESC',
+        limit: limit);
+    return [
+      for (final r in rows)
+        Purchase(
+          ledgerId: r['id'] as int,
+          date: r['date'] as String,
+          title: (r['reason'] as String).substring('Ödül: '.length),
+          price: -asCredit(r['delta']),
+        )
+    ];
+  }
+
+  /// Yanlışlıkla alınan ödülü geri alır; kredi iade edilir.
+  Future<void> undoPurchase(Purchase p) => db.delete('ledger',
+      where: "id = ? AND kind = 'spend'", whereArgs: [p.ledgerId]);
 
   // ---------- raporlar ----------
 
@@ -440,7 +704,8 @@ class Repo {
     final led = await db.rawQuery('''
       SELECT date, SUM(CASE WHEN delta > 0 THEN delta ELSE 0 END) AS e,
                    SUM(CASE WHEN delta < 0 THEN delta ELSE 0 END) AS l
-      FROM ledger WHERE date BETWEEN ? AND ? GROUP BY date''', [from, to]);
+      FROM ledger WHERE date BETWEEN ? AND ? AND COALESCE(kind, '') != 'spend'
+      GROUP BY date''', [from, to]);
 
     final result = <DayStat>[];
     for (var d = from; d.compareTo(to) <= 0; d = addDaysKey(d, 1)) {
@@ -482,6 +747,8 @@ class Repo {
     'long_tasks',
     'milestones',
     'journal',
+    'trees',
+    'rewards',
     'meta',
   ];
 
@@ -515,6 +782,7 @@ class Repo {
           await txn.insert(t, Map<String, Object?>.from(r as Map));
         }
       }
+      await refundGarden(txn);
     });
   }
 
@@ -531,6 +799,7 @@ class Repo {
       s++;
     }
     final items = await itemsOn(today);
+    if (items.any((i) => i.isFailed)) return 0;
     if (items.isNotEmpty && items.every((i) => i.isDone)) s++;
     return s;
   }

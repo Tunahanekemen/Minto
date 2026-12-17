@@ -5,6 +5,9 @@ import 'package:flutter/widgets.dart';
 
 import '../core/credit.dart';
 import '../core/dates.dart';
+import '../core/pomodoro.dart';
+import '../core/rewards.dart';
+import '../core/tree.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
 import '../l10n/strings.dart';
@@ -44,6 +47,27 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool reportOn = true;
   String reportTime = defaultReportTime;
+
+  PomodoroSettings pomoSettings = const PomodoroSettings();
+  PomodoroState _pomo = const PomodoroState();
+
+  /// Pomodoro bildirimine dokunulduysa arayüz sayfayı bir kez açar.
+  bool openPomodoroRequested = false;
+
+  int get _nowMs => repo.clock().millisecondsSinceEpoch;
+
+  /// Şu anki pomodoro durumu (süresi dolan aşamalar ilerletilmiş).
+  PomodoroState get pomo => _pomo.resolve(pomoSettings, _nowMs);
+  int get pomoRemainingMs => pomo.remainingMs(pomoSettings, _nowMs);
+
+  Tree? tree;
+  List<Tree> forest = [];
+  List<Reward> rewards = [];
+  List<Purchase> purchases = [];
+
+  /// Dün bir görev kaçtıysa ve bugün henüz hiçbir şey yapılmadıysa ağacın
+  /// yaprakları solar.
+  bool treeThirsty = false;
 
   /// 'system' follows the phone's language; otherwise 'tr' or 'en'.
   String language = 'system';
@@ -111,7 +135,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Saati olanlar önce (saate göre), sonra eklenme sırası.
   List<DayItem> get pending {
-    final list = items.where((i) => !i.isDone).toList();
+    final list = items.where((i) => i.isOpen).toList();
     list.sort((a, b) {
       final ta = a.task.time, tb = b.task.time;
       if (ta != null && tb != null) return ta.compareTo(tb);
@@ -123,6 +147,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   List<DayItem> get done => items.where((i) => i.isDone).toList();
+  List<DayItem> get failed => items.where((i) => i.isFailed).toList();
   int get doneMinutes => done.fold(0, (s, i) => s + i.completion!.minutes);
   int get plannedMinutes => items.fold(
       0, (s, i) => s + (i.isDone ? i.completion!.minutes : i.task.minutes));
@@ -130,9 +155,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       done.fold(0.0, (s, i) => s + i.completion!.creditDelta);
 
   List<LongTaskView> get activeLongTasks =>
-      longTasks.where((l) => !l.task.isCompleted).toList();
+      longTasks.where((l) => !l.task.isClosed).toList();
   List<LongTaskView> get finishedLongTasks =>
       longTasks.where((l) => l.task.isCompleted).toList();
+  List<LongTaskView> get failedLongTasks =>
+      longTasks.where((l) => l.task.isFailed).toList();
 
   LongTaskView? longTask(int id) {
     for (final l in longTasks) {
@@ -151,6 +178,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     reportTime = await repo.getMeta('report_time') ?? defaultReportTime;
     language = await repo.getMeta('language') ?? 'system';
     _applyLanguage();
+    pomoSettings = await repo.pomodoroSettings();
+    _pomo = await repo.pomodoroState();
   }
 
   Future<void> init() async {
@@ -158,6 +187,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     reminders?.onComplete = _completeFromNotification;
     reminders?.onPendingChanged = refresh;
     reminders?.onOpenReport = () => openReport(repo.today);
+    reminders?.onOpenPomodoro = () {
+      openPomodoroRequested = true;
+      notifyListeners();
+    };
     WidgetsBinding.instance.addObserver(this);
     await refresh(close: true);
     reminders?.handleLaunch();
@@ -193,6 +226,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       journal = await repo.journal();
       balance = await repo.balance();
       streak = await repo.streak();
+      tree = await repo.currentTree();
+      forest = await repo.forest();
+      rewards = await repo.rewards();
+      purchases = await repo.purchases();
+      final earnedNow = items.any((i) => i.isDone);
+      treeThirsty = !earnedNow &&
+          (failed.isNotEmpty ||
+              (await repo.completionsOn(repo.yesterday))
+                  .values
+                  .any((c) => c.status == CompletionStatus.missed));
       if (viewDay == today) viewDay = null;
       if (viewDay != null) await _loadView();
       revision++;
@@ -243,7 +286,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (day != repo.today) return;
     await refresh();
     for (final i in items) {
-      if (i.task.id == taskId && !i.isDone) {
+      if (i.task.id == taskId && i.isOpen) {
         await repo.complete(i.task);
         await refresh();
         pendingMessage = S.taskDoneMsg(i.task.title, i.task.credit);
@@ -294,16 +337,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> toggle(DayItem item) async {
-    if (item.isDone) {
-      await repo.uncomplete(item.task);
-    } else {
+    if (item.isOpen) {
       await repo.complete(item.task);
+    } else {
+      await repo.uncomplete(item.task);
     }
     await refresh();
   }
 
+  Future<void> failTask(DayItem item) async {
+    await repo.fail(item.task);
+    await refresh();
+  }
+
   Future<void> completeWithMinutes(DayItem item, int minutes) async {
-    if (item.isDone) await repo.uncomplete(item.task);
+    if (!item.isOpen) await repo.uncomplete(item.task);
     await repo.complete(item.task, minutes: minutes);
     await refresh();
   }
@@ -337,6 +385,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> reopenLongTask(LongTask t) async {
     await repo.reopenLongTask(t);
+    await refresh();
+  }
+
+  Future<void> failLongTask(LongTask t) async {
+    await repo.failLongTask(t);
+    await refresh();
+  }
+
+  Future<void> toggleMilestoneFailed(Milestone m) async {
+    if (m.isFailed) {
+      await repo.unfailMilestone(m);
+    } else {
+      await repo.failMilestone(m);
+    }
     await refresh();
   }
 
@@ -392,6 +454,83 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> deleteJournal(JournalEntry e) async {
     await repo.deleteJournal(e);
+    await refresh();
+  }
+
+  // ---------- pomodoro ----------
+
+  Future<void> _setPomo(PomodoroState next) async {
+    _pomo = next;
+    notifyListeners();
+    await repo.savePomodoroState(next);
+    await refresh(); // bildirim ve alarmları yeniden kurar
+  }
+
+  Future<void> startPomodoro() async {
+    await _setPomo(pomo.start(pomoSettings, _nowMs));
+    if (reminders != null && !await reminders!.ensurePermissions()) {
+      pendingMessage = S.notificationsOffMsg;
+      notifyListeners();
+    }
+  }
+
+  Future<void> pausePomodoro() => _setPomo(pomo.pause(pomoSettings, _nowMs));
+  Future<void> skipPomodoro() => _setPomo(pomo.skip(pomoSettings, _nowMs));
+  Future<void> resetPomodoro() => _setPomo(const PomodoroState());
+
+  Future<void> setPomodoroSettings(PomodoroSettings next) async {
+    // Önce eski sürelerle şu ana kadar ilerlet, sonra yenisini uygula.
+    var state = pomo;
+    pomoSettings = next;
+    if (state.index >= next.phases.length) state = const PomodoroState();
+    await repo.savePomodoroSettings(next);
+    await _setPomo(state);
+  }
+
+  // ---------- kredi harcama ----------
+
+  /// Krediyle yapılan ağaç işlemi; kredi yetmezse mesaj bırakır.
+  Future<bool> _treeAction(Future<void> Function() action) async {
+    try {
+      await action();
+      await refresh();
+      return true;
+    } on NotEnoughCredit {
+      pendingMessage = S.notEnoughCredit;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> plantTree() => _treeAction(repo.plantTree);
+  Future<bool> advanceTree() => _treeAction(repo.advanceTree);
+
+  Future<void> saveReward(Reward r) async {
+    await repo.saveReward(r);
+    await refresh();
+  }
+
+  Future<void> deleteReward(Reward r) async {
+    rewards = rewards.where((x) => x.id != r.id).toList();
+    notifyListeners();
+    await repo.deleteReward(r);
+    await refresh();
+  }
+
+  Future<bool> buyReward(Reward r) async {
+    try {
+      await repo.buyReward(r);
+      await refresh();
+      return true;
+    } on NotEnoughCredit {
+      pendingMessage = S.notEnoughCredit;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> undoPurchase(Purchase p) async {
+    await repo.undoPurchase(p);
     await refresh();
   }
 

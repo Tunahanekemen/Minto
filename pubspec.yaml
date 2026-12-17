@@ -1,7 +1,7 @@
 name: minto
 description: "Offline Android task app: daily tasks earn credits, missed ones lose credits."
 publish_to: 'none'
-version: 0.5.0+6
+version: 0.6.0+9
 
 environment:
   sdk: ^3.12.0

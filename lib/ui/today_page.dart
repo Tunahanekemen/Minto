@@ -7,6 +7,9 @@ import '../core/dates.dart';
 import '../data/models.dart';
 import '../l10n/strings.dart';
 import '../state/app_state.dart';
+import 'habit_calendar_page.dart';
+import 'pomodoro_page.dart';
+import 'shop_page.dart';
 import 'task_form.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -122,8 +125,11 @@ class _TodayPageState extends State<TodayPage> {
           if (mode == _Mode.today)
             Padding(
               padding: const EdgeInsets.only(right: 12),
-              child: Chip(
-                avatar: Icon(Icons.eco, size: 18, color: theme.colorScheme.primary),
+              child: ActionChip(
+                tooltip: S.shopTitle,
+                onPressed: () => openShop(context),
+                avatar: Icon(Icons.eco,
+                    size: 18, color: theme.colorScheme.primary),
                 label: Text(S.creditsChip(s.balance)),
               ),
             )
@@ -202,6 +208,7 @@ class _TodayList extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: 16),
       children: [
+        const PomodoroCard(),
         _SummaryCard(
           rows: [
             [
@@ -228,6 +235,9 @@ class _TodayList extends StatelessWidget {
           if (s.done.isNotEmpty)
             _header(context, S.completedHeader, s.done.length),
           for (final i in s.done) _TaskTile(item: i, mode: _Mode.today),
+          if (s.failed.isNotEmpty)
+            _header(context, S.failedHeader, s.failed.length),
+          for (final i in s.failed) _TaskTile(item: i, mode: _Mode.today),
         ],
       ],
     );
@@ -440,7 +450,13 @@ class _TaskTile extends StatelessWidget {
     final strike = done && mode == _Mode.today;
 
     final Widget leading = switch (mode) {
-      _Mode.today => Checkbox(value: done, onChanged: (_) => s.toggle(item)),
+      _Mode.today => missed
+          ? IconButton(
+              tooltip: S.undo,
+              onPressed: () => s.toggle(item),
+              icon: const Icon(Icons.cancel, color: MintoColors.danger),
+            )
+          : Checkbox(value: done, onChanged: (_) => s.toggle(item)),
       _Mode.future => Padding(
           padding: const EdgeInsets.all(12),
           child: Icon(Icons.radio_button_unchecked, color: muted),
@@ -512,12 +528,31 @@ class _TaskTile extends StatelessWidget {
           ),
         ]),
       ),
-      trailing: Text(
-        trailing,
-        style: theme.textTheme.titleMedium?.copyWith(
-          color: trailingColor,
-          fontWeight: FontWeight.w600,
-        ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (t.recurrence != Recurrence.once)
+            IconButton(
+              tooltip: S.habitCalendar,
+              visualDensity: VisualDensity.compact,
+              onPressed: () => openHabitCalendar(context, taskId: t.id),
+              icon: Icon(Icons.calendar_month_outlined, size: 20, color: muted),
+            ),
+          Text(
+            trailing,
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: trailingColor,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (mode == _Mode.today && item.isOpen)
+            IconButton(
+              tooltip: S.markFailed,
+              visualDensity: VisualDensity.compact,
+              onPressed: () => s.failTask(item),
+              icon: Icon(Icons.close, size: 20, color: muted),
+            ),
+        ],
       ),
       onTap: mode == _Mode.past ? null : () => showTaskForm(context, task: t),
       onLongPress: mode != _Mode.today

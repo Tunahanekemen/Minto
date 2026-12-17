@@ -6,6 +6,7 @@ import '../services/reminders.dart';
 import '../state/app_state.dart';
 import 'journal_page.dart';
 import 'long_tasks_page.dart';
+import 'pomodoro_page.dart';
 import 'reports_page.dart';
 import 'settings_page.dart';
 import 'today_page.dart';
@@ -69,10 +70,29 @@ class _HomeShellState extends State<HomeShell> {
       _state.pendingMessage = null;
       messenger.showSnackBar(SnackBar(content: Text(msg)));
     }
+    if (_state.openPomodoroRequested) {
+      _state.openPomodoroRequested = false;
+      _showPomodoro();
+    }
     if (_state.alarmsWiped) {
       _state.alarmsWiped = false;
       _showWipedDialog();
     }
+  }
+
+  /// Pomodoro bildirimine dokunulunca sayfayı açar (zaten açıksa açmaz).
+  void _showPomodoro() {
+    // Uygulama bildirimden açıldıysa ilk kare henüz çizilmemiş olabilir.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      var open = false;
+      Navigator.of(context).popUntil((r) {
+        open = r.settings.name == 'pomodoro';
+        return open || r.isFirst;
+      });
+      if (!open) openPomodoroPage(context);
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   Future<void> _showWipedDialog() async {

@@ -18,6 +18,7 @@ class LongTasksPage extends StatelessWidget {
     final theme = Theme.of(context);
     final active = s.activeLongTasks;
     final finished = s.finishedLongTasks;
+    final failed = s.failedLongTasks;
     return Scaffold(
       appBar: AppBar(title: Text(S.longTermTitle)),
       floatingActionButton: FloatingActionButton.extended(
@@ -61,6 +62,14 @@ class LongTasksPage extends StatelessWidget {
                             ?.copyWith(color: theme.colorScheme.primary)),
                   ),
                 for (final l in finished) _LongTaskCard(view: l),
+                if (failed.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
+                    child: Text('${S.failedHeader} (${failed.length})',
+                        style: theme.textTheme.titleSmall
+                            ?.copyWith(color: theme.colorScheme.error)),
+                  ),
+                for (final l in failed) _LongTaskCard(view: l),
               ],
             ),
     );
@@ -85,10 +94,12 @@ class _LongTaskCard extends StatelessWidget {
     final s = context.read<AppState>();
     final theme = Theme.of(context);
     final t = view.task;
-    final overdue = !t.isCompleted && t.deadline.compareTo(s.today) < 0;
+    final overdue = !t.isClosed && t.deadline.compareTo(s.today) < 0;
     final status = t.isCompleted
         ? '${S.done} · ${formatDayShort(t.completedDate!)}'
-        : deadlineText(t.deadline, s.today);
+        : t.isFailed
+            ? '${S.failedHeader} · ${formatDayShort(t.failedDate!)}'
+            : deadlineText(t.deadline, s.today);
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: InkWell(
@@ -110,7 +121,7 @@ class _LongTaskCard extends StatelessWidget {
                   ),
                   Text(status,
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: overdue
+                        color: overdue || t.isFailed
                             ? theme.colorScheme.error
                             : t.isCompleted
                                 ? theme.colorScheme.primary
@@ -181,7 +192,7 @@ class _LongTaskDetailPageState extends State<LongTaskDetailPage> {
       return const Scaffold(body: SizedBox.shrink());
     }
     final t = view.task;
-    final overdue = !t.isCompleted && t.deadline.compareTo(s.today) < 0;
+    final overdue = !t.isClosed && t.deadline.compareTo(s.today) < 0;
 
     return Scaffold(
       appBar: AppBar(
@@ -237,7 +248,9 @@ class _LongTaskDetailPageState extends State<LongTaskDetailPage> {
                               child: Text(
                                 t.isCompleted
                                     ? S.completedOn(formatDayLong(t.completedDate!))
-                                    : S.dueOn(formatDayShort(t.deadline),
+                                    : t.isFailed
+                                        ? S.failedOn(formatDayLong(t.failedDate!))
+                                        : S.dueOn(formatDayShort(t.deadline),
                                         deadlineText(t.deadline, s.today)),
                                 style: TextStyle(
                                     color: overdue ? theme.colorScheme.error : null),
@@ -264,11 +277,11 @@ class _LongTaskDetailPageState extends State<LongTaskDetailPage> {
                         const SizedBox(height: 12),
                         SizedBox(
                           width: double.infinity,
-                          child: t.isCompleted
+                          child: t.isClosed
                               ? OutlinedButton.icon(
                                   onPressed: () => s.reopenLongTask(t),
                                   icon: const Icon(Icons.undo),
-                                  label: Text(S.reopen),
+                                  label: Text(t.isFailed ? S.reopenFailed : S.reopen),
                                 )
                               : FilledButton.icon(
                                   onPressed: () async {
@@ -287,6 +300,24 @@ class _LongTaskDetailPageState extends State<LongTaskDetailPage> {
                                   label: Text(S.finishTask(view.bonus)),
                                 ),
                         ),
+                        if (!t.isClosed)
+                          Center(
+                            child: TextButton.icon(
+                              style: TextButton.styleFrom(
+                                  foregroundColor: theme.colorScheme.error),
+                              onPressed: () async {
+                                if (await confirmDialog(context,
+                                    title: S.markFailed,
+                                    message: S.failTaskMsg(
+                                        t.title, view.failPenalty),
+                                    confirm: S.markFailed)) {
+                                  await s.failLongTask(t);
+                                }
+                              },
+                              icon: const Icon(Icons.close),
+                              label: Text(S.markFailed),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -306,11 +337,12 @@ class _LongTaskDetailPageState extends State<LongTaskDetailPage> {
                       style: theme.textTheme.bodySmall,
                     ),
                   ),
-                for (final m in view.milestones) _MilestoneTile(m: m),
+                for (final m in view.milestones)
+                  _MilestoneTile(m: m, closed: t.isClosed),
               ],
             ),
           ),
-          if (!t.isCompleted)
+          if (!t.isClosed)
             Material(
               color: theme.colorScheme.surfaceContainerLow,
               child: SafeArea(
@@ -365,8 +397,11 @@ class _LongTaskDetailPageState extends State<LongTaskDetailPage> {
 }
 
 class _MilestoneTile extends StatelessWidget {
-  const _MilestoneTile({required this.m});
+  const _MilestoneTile({required this.m, required this.closed});
   final Milestone m;
+
+  /// Uzun görev bitmiş ya da başarısız sayılmışsa.
+  final bool closed;
 
   @override
   Widget build(BuildContext context) {
@@ -391,8 +426,14 @@ class _MilestoneTile extends StatelessWidget {
               : S.deleteStepMsg(m.title)),
       onDismissed: (_) => s.deleteMilestone(m),
       child: ListTile(
-        leading: Checkbox(
-            value: m.isDone, onChanged: (_) => s.toggleMilestone(m)),
+        leading: m.isFailed
+            ? IconButton(
+                tooltip: S.undo,
+                onPressed: () => s.toggleMilestoneFailed(m),
+                icon: const Icon(Icons.cancel, color: MintoColors.danger),
+              )
+            : Checkbox(
+                value: m.isDone, onChanged: (_) => s.toggleMilestone(m)),
         title: Text(m.title,
             style: m.isDone
                 ? TextStyle(decoration: TextDecoration.lineThrough, color: muted)
@@ -402,16 +443,39 @@ class _MilestoneTile extends StatelessWidget {
             m.difficulty.label,
             formatMinutes(minutes),
             if (m.isDone) formatDayShort(m.doneDate!),
+            if (m.isFailed)
+              '${S.failedHeader} ${formatDayShort(m.failedDate!)}',
           ].join(' · '),
           style: TextStyle(color: muted),
         ),
-        trailing: Text(m.isDone ? fmtSigned(m.credit) : fmtCredit(m.credit),
-            style: theme.textTheme.titleMedium?.copyWith(
-                color: m.isDone ? MintoColors.mint : muted,
-                fontWeight: FontWeight.w600)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+                m.isDone
+                    ? fmtSigned(m.credit)
+                    : m.isFailed
+                        ? fmtSigned(-missPenalty(m.credit))
+                        : fmtCredit(m.credit),
+                style: theme.textTheme.titleMedium?.copyWith(
+                    color: m.isDone
+                        ? MintoColors.mint
+                        : m.isFailed
+                            ? MintoColors.danger
+                            : muted,
+                    fontWeight: FontWeight.w600)),
+            if (!m.isDone && !m.isFailed && !closed)
+              IconButton(
+                tooltip: S.markFailed,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => s.toggleMilestoneFailed(m),
+                icon: Icon(Icons.close, size: 20, color: muted),
+              ),
+          ],
+        ),
         onTap: () => showMilestoneForm(context,
             longTaskId: m.longTaskId, milestone: m),
-        onLongPress: m.isDone
+        onLongPress: m.isDone || m.isFailed
             ? null
             : () async {
                 final min = await askActualMinutes(context, m.title, m.minutes);

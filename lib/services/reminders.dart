@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -8,6 +6,7 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../core/dates.dart';
+import '../core/pomodoro.dart';
 import '../core/report.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
@@ -106,6 +105,131 @@ class Reminders {
   /// Gün sonu raporuna dokunulunca çağrılır (Raporlar açılır).
   void Function()? onOpenReport;
 
+  /// Pomodoro bildirimine dokunulunca çağrılır.
+  void Function()? onOpenPomodoro;
+
+  /// Aşama numarasıyla toplanır: süren sayaç bildirimi / aşama sonu uyarısı.
+  static const _pomoCountdownId = 2050000000;
+  static const _pomoEndId = 2050000100;
+  static const _pomoAlarmId = 3000000;
+
+  /// En çok 8 tur → 16 aşama.
+  static const _pomoPhases = 16;
+
+  static AndroidNotificationDetails _pomoCountdown(
+          PomodoroSettings s, PhaseSlot slot, int nowMs) =>
+      AndroidNotificationDetails(
+        'minto_pomo_timer',
+        S.channelPomoTimer,
+        channelDescription: S.channelPomoTimerDesc,
+        importance: Importance.low,
+        priority: Priority.low,
+        icon: 'ic_notification',
+        color: const Color(0xFF2E9E6A),
+        ongoing: true,
+        autoCancel: false,
+        onlyAlertOnce: true,
+        when: slot.end,
+        usesChronometer: true,
+        chronometerCountDown: true,
+        timeoutAfter: slot.end - (slot.start > nowMs ? slot.start : nowMs),
+        visibility: s.showInSleep
+            ? NotificationVisibility.public
+            : NotificationVisibility.secret,
+      );
+
+  static AndroidNotificationDetails _pomoEnd(PomodoroAlert alert) {
+    final sound = alert == PomodoroAlert.sound;
+    final vibrate = sound || alert == PomodoroAlert.vibrate;
+    return AndroidNotificationDetails(
+      // Android kanal ayarları sonradan değişmediği için her türün ayrı kanalı.
+      'minto_pomo_${alert.name}',
+      S.channelPomoEnd(alert),
+      channelDescription: S.channelPomoEndDesc,
+      importance: vibrate ? Importance.high : Importance.low,
+      priority: vibrate ? Priority.high : Priority.low,
+      playSound: sound,
+      enableVibration: vibrate,
+      icon: 'ic_notification',
+      color: const Color(0xFF2E9E6A),
+    );
+  }
+
+  /// Süren pomodoronun sayaç bildirimini ve aşama sonu uyarılarını kurar.
+  /// "Alarm" türünde uyarılar [alarms] listesine eklenir.
+  Future<void> _schedulePomodoro(
+      Repo repo, List<Map<String, Object>> alarms) async {
+    final s = await repo.pomodoroSettings();
+    final nowMs = repo.clock().millisecondsSinceEpoch;
+    final state = (await repo.pomodoroState()).resolve(s, nowMs);
+    final slots = state.timeline(s);
+    final current = slots.isEmpty ? -1 : slots.first.index;
+    for (var i = 0; i < _pomoPhases; i++) {
+      if (i != current) await _plugin.cancel(id: _pomoCountdownId + i);
+    }
+    final phases = s.phases;
+    for (final slot in slots) {
+      final title = S.phaseName(phases[slot.index]);
+      final details = NotificationDetails(
+          android: _pomoCountdown(s, slot, nowMs));
+      final body = S.pomoRunningBody(slot.index, phases.length);
+      if (slot.start <= nowMs) {
+        await _plugin.show(
+          id: _pomoCountdownId + slot.index,
+          title: title,
+          body: body,
+          payload: 'pomodoro',
+          notificationDetails: details,
+        );
+      } else {
+        await _plugin.zonedSchedule(
+          id: _pomoCountdownId + slot.index,
+          scheduledDate:
+              tz.TZDateTime.fromMillisecondsSinceEpoch(tz.local, slot.start),
+          title: title,
+          body: body,
+          payload: 'pomodoro',
+          notificationDetails: details,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        );
+      }
+
+      final next = slot.index + 1 < phases.length
+          ? S.pomoNext(phases[slot.index + 1], s.minutesOf(phases[slot.index + 1]))
+          : S.pomoCycleDone;
+      final endTitle = S.phaseEnded(phases[slot.index]);
+      if (s.alert == PomodoroAlert.alarm) {
+        alarms.add({
+          'id': _pomoAlarmId + slot.index,
+          'at': slot.end,
+          'title': endTitle,
+          'body': next,
+          'payload': 'pomodoro',
+        });
+      } else {
+        await _plugin.zonedSchedule(
+          id: _pomoEndId + slot.index,
+          scheduledDate:
+              tz.TZDateTime.fromMillisecondsSinceEpoch(tz.local, slot.end),
+          title: endTitle,
+          body: next,
+          payload: 'pomodoro',
+          notificationDetails:
+              NotificationDetails(android: _pomoEnd(s.alert)),
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        );
+      }
+    }
+  }
+
+  /// Uyku modu ekranı için: ekran açık kalsın mı, parlaklık kısılsın mı.
+  Future<void> setScreen({required bool keepOn, bool dim = false}) async {
+    if (!_ready) return;
+    try {
+      await _native.invokeMethod('screen', {'keepOn': keepOn, 'dim': dim});
+    } catch (_) {}
+  }
+
   AndroidFlutterLocalNotificationsPlugin? get _android =>
       _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
@@ -149,6 +273,10 @@ class Reminders {
   void _onResponse(NotificationResponse r) {
     if (r.payload == 'report') {
       onOpenReport?.call();
+      return;
+    }
+    if (r.payload == 'pomodoro') {
+      onOpenPomodoro?.call();
       return;
     }
     if (r.actionId != 'complete' || r.payload == null) return;
@@ -234,7 +362,7 @@ class Reminders {
         final t = item.task;
         if (!t.hasReminder) continue;
         final alarm = t.reminder == Reminder.alarm;
-        if (item.isDone) {
+        if (!item.isOpen) {
           if (off == 0) {
             await _plugin.cancel(id: _idFor(t, 0));
             if (alarm) doneAlarms.add(_idFor(t, 0));
@@ -269,6 +397,11 @@ class Reminders {
       }
     }
     await _scheduleReport(repo, now);
+    try {
+      await _schedulePomodoro(repo, alarms);
+    } catch (e) {
+      debugPrint('Pomodoro bildirimleri kurulamadı: $e');
+    }
     try {
       final wiped = await _native.invokeMethod<bool>(
           'setAlarms', {'alarms': alarms, 'done': doneAlarms, 'labels': S.nativeLabels});

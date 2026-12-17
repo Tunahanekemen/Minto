@@ -40,6 +40,11 @@ double longTaskBonus(double milestoneCredits) =>
 double longTaskLatePenalty(double milestoneCredits) =>
     max(1, roundHalf(milestoneCredits * 0.05));
 
+/// Penalty for giving up on a long task: half of the steps still open, at
+/// least 5.
+double longTaskFailPenalty(double openCredits) =>
+    max(5, roundHalf(openCredits * 0.5));
+
 /// Reads a number from SQLite (int or double, maybe null) as a double.
 double asCredit(Object? v) => (v as num?)?.toDouble() ?? 0;
 

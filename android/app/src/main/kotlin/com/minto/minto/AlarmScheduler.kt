@@ -18,9 +18,12 @@ data class AlarmSpec(
     val at: Long,
     val title: String,
     val body: String,
-    /** "görevId|gün"; test alarmında boş. */
+    /** "görevId|gün"; test alarmında boş, pomodoroda "pomodoro". */
     val payload: String,
 ) {
+    /** Pomodoro aşama sonu: işaretlenecek görev yok, kısa çalar. */
+    val isPomodoro get() = payload == "pomodoro"
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("at", at).put("title", title)
         .put("body", body).put("payload", payload)

@@ -159,18 +159,22 @@ class AlarmActivity : Activity() {
             )
         }
         root.addView(View(this), LinearLayout.LayoutParams(match, 0, 1f))
+        if (!a.isPomodoro) {
+            root.addView(
+                button(AlarmStore.label(this, "done", "Done"), filled = true) { AlarmService.instance?.complete() ?: finish() },
+                LinearLayout.LayoutParams(match, wrap),
+            )
+        }
         root.addView(
-            button(AlarmStore.label(this, "done", "Done"), filled = true) { AlarmService.instance?.complete() ?: finish() },
-            LinearLayout.LayoutParams(match, wrap),
-        )
-        root.addView(
-            button(AlarmStore.label(this, "dismiss", "Dismiss"), filled = false) { AlarmService.instance?.dismiss() ?: finish() },
+            button(AlarmStore.label(this, "dismiss", "Dismiss"), filled = a.isPomodoro) { AlarmService.instance?.dismiss() ?: finish() },
             LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(14f) },
         )
-        root.addView(
-            text(AlarmStore.label(this, "hint", "Dismiss stops the alarm; the task stays in your notifications."), 13f, MUTED),
-            LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(16f) },
-        )
+        if (!a.isPomodoro) {
+            root.addView(
+                text(AlarmStore.label(this, "hint", "Dismiss stops the alarm; the task stays in your notifications."), 13f, MUTED),
+                LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(16f) },
+            )
+        }
         return root
     }
 }

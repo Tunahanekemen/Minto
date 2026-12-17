@@ -150,16 +150,22 @@ Future<bool> confirmDialog(BuildContext context,
 }
 
 /// "Gerçekte kaç dakika sürdü?" sorusu.
-Future<int?> askActualMinutes(
-    BuildContext context, String title, int initial) {
+/// [label] ve [confirm] verilirse aynı pencere başka bir dakika sorusu için
+/// kullanılır.
+Future<int?> askActualMinutes(BuildContext context, String title, int initial,
+    {String? label, String? confirm}) {
   return showDialog<int>(
     context: context,
-    builder: (ctx) => _ActualMinutesDialog(title: title, initial: initial),
+    builder: (ctx) => _ActualMinutesDialog(
+        title: title, initial: initial, label: label, confirm: confirm),
   );
 }
 
 class _ActualMinutesDialog extends StatefulWidget {
-  const _ActualMinutesDialog({required this.title, required this.initial});
+  const _ActualMinutesDialog(
+      {required this.title, required this.initial, this.label, this.confirm});
+  final String? label;
+  final String? confirm;
   final String title;
   final int initial;
 
@@ -194,7 +200,7 @@ class _ActualMinutesDialogState extends State<_ActualMinutesDialog> {
           ],
           onSubmitted: (_) => _submit(),
           decoration: InputDecoration(
-            labelText: S.actualMinutesQuestion,
+            labelText: widget.label ?? S.actualMinutesQuestion,
             suffixText: S.minuteUnit,
           ),
         ),
@@ -202,7 +208,9 @@ class _ActualMinutesDialogState extends State<_ActualMinutesDialog> {
           TextButton(
               onPressed: () => Navigator.pop(context),
               child: Text(S.cancel)),
-          FilledButton(onPressed: _submit, child: Text(S.complete)),
+          FilledButton(
+              onPressed: _submit,
+              child: Text(widget.confirm ?? S.complete)),
         ],
       );
 }

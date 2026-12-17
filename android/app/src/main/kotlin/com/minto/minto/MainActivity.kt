@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -127,6 +128,22 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
             }
             "takePending" -> result.success(AlarmStore.takePending(ctx))
+            "screen" -> {
+                // Pomodoro "uyku modu": ekran açık kalır, istenirse parlaklık kısılır.
+                if (call.argument<Boolean>("keepOn") == true) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                window.attributes = window.attributes.apply {
+                    screenBrightness = if (call.argument<Boolean>("dim") == true) {
+                        0.02f
+                    } else {
+                        WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    }
+                }
+                result.success(null)
+            }
             "status" -> {
                 val nm = ctx.getSystemService(NotificationManager::class.java)
                 val audio = ctx.getSystemService(AudioManager::class.java)
