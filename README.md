@@ -2,7 +2,7 @@
 
 **A small, offline task app for Android that turns your daily to-do list into a credit game.**
 
-Every task has a difficulty and a time estimate, and together they decide how many credits it is worth. Finish it and you earn the credits. Leave it undone and you lose a few. There is no account, no server and no internet permission: everything stays on your phone.
+Every task has a difficulty and a time estimate, and together they decide how many credits it is worth. Finish it and you earn the credits. Leave it undone and you lose a few. Spend what you earn on growing trees or on rewards you set for yourself. There is no account, no server and no internet permission: everything stays on your phone.
 
 Minto is available in **English** and **Türkçe** (Turkish). It follows the phone language by default and can be switched in Settings.
 
@@ -30,6 +30,26 @@ Requires Android 8.0 (API 26) or newer.
 - When a day ends, every unfinished task loses half its credit. An unfinished one-off task moves to the next day.
 - Long-press a task to enter the time it really took before completing it. Reports use the real time.
 - Browse any past or future day with the arrows at the top of the Today screen.
+- A **monthly calendar** shows on which days a repeating task was done or missed, with a month summary and streak. Open it from the calendar icon on the task or from Reports.
+- Mark a task as **failed** with the ✕ button when you know you will not do it. It costs the same as missing it.
+
+### Pomodoro
+
+- Sits at the top of the Today screen and has its own page. The default cycle is 25+5, 25+5, 25+5, 25+30 minutes; all durations can be changed.
+- Choose how a phase ends: **alarm**, **sound**, **vibration** or **silent**. The next phase can start by itself.
+- After 30 seconds without a touch the page dims into a sleep screen. You decide whether the timer stays visible on it.
+- The countdown keeps going and still alerts you when the app is closed.
+
+### Spending credits: trees
+
+- Grow **one tree at a time** through five stages. Each stage is paid in credits first, then needs a set number of hours of completed tasks. Time worked before paying does not count.
+- There are six kinds (oak, pine, sakura, apple, willow, maple), each with its own prices and hours, from 225 to 410 credits and 25 to 46 hours in total. The seed always costs 20.
+- The kind stays a mystery until stage three, and a rare golden tree can appear. The **i** button lists every kind's stages.
+- Grown trees are kept in your **forest**.
+
+### Your own rewards
+
+- Write down real-life rewards ("one episode", "coffee break") with a price and buy them with credits. A purchase can be undone.
 
 ### Reminders and alarms
 
@@ -41,6 +61,7 @@ Requires Android 8.0 (API 26) or newer.
 
 - Big jobs with a deadline ("Finish the novel") split into steps. Each step earns its own credit.
 - Finishing the whole task adds a bonus of 25% of the steps. Going past the deadline costs 5% per day.
+- A step or a whole task can be marked as **failed**. Failing the whole task costs half the credit of its open steps (at least 5).
 
 ### Journal
 
@@ -56,7 +77,7 @@ Requires Android 8.0 (API 26) or newer.
 
 ### Backup
 
-- Save everything (tasks, credits, long-term tasks, journal, settings) to one JSON file and restore it later, for example on a new phone.
+- Save everything (tasks, credits, long-term tasks, journal, trees, rewards, settings) to one JSON file and restore it later, for example on a new phone.
 
 <p align="center">
   <img src="docs/screenshots/form.png" width="220" alt="New task form with half credits">
@@ -75,7 +96,7 @@ Permissions it asks for, and why:
 | Permission | Used for |
 | --- | --- |
 | Notifications | task reminders and the end-of-day report |
-| Exact alarms, full-screen intent, wake lock, foreground service | alarms that ring on time and open on the lock screen |
+| Exact alarms, full-screen intent, wake lock, foreground service | alarms and Pomodoro alerts that ring on time and open on the lock screen |
 | Receive boot completed | re-arming alarms after a reboot |
 | Ignore battery optimisations | optional, so alarms are not delayed |
 
@@ -107,14 +128,14 @@ Both `key.properties` and the keystore are git-ignored. Keep the same keystore b
 
 ```
 lib/
-  core/      credit formula, date helpers, day report text
+  core/      credit formula, date helpers, Pomodoro and tree rules, day report text
   data/      SQLite schema, models, repository (all business rules)
   l10n/      Strings class: Turkish and English text
   services/  notifications, alarms, backup files
   state/     AppState (provider)
   ui/        screens and widgets
 android/app/src/main/kotlin/   native alarm scheduler, service and alarm screen
-test/        unit tests for credits, repository, reports and backup
+test/        unit tests for credits, repository, reports, backup, Pomodoro and trees
 ```
 
 ### Adding a language
@@ -123,7 +144,7 @@ All text lives in `lib/l10n/strings.dart` as `_t('Türkçe', 'English')` pairs. 
 
 ## Türkçe özet
 
-Minto, günlük görevlerini kredi oyununa çeviren, internetsiz çalışan bir Android uygulamasıdır. Görevin zorluğu ve süresi kredisini belirler (0,5'lik adımlarla; süreye 0 yazarsan kredi 0 olur ve görev saf bir hatırlatıcıya dönüşür). Yaptığın görev kredi kazandırır, gün biterken yapılmayan görev kredinin yarısını düşürür. Uzun süreli görevler, `#etiketli` günlük (büyük/küçük harf fark etmez), gün/hafta/ay raporları, bildirim ve alarm, JSON yedekleme ve Türkçe/İngilizce dil seçeneği vardır. Ayarlar'dan dili değiştirebilirsin. Verilerin yalnızca telefonunda kalır.
+Minto, günlük görevlerini kredi oyununa çeviren, internetsiz çalışan bir Android uygulamasıdır. Görevin zorluğu ve süresi kredisini belirler (0,5'lik adımlarla; süreye 0 yazarsan kredi 0 olur ve görev saf bir hatırlatıcıya dönüşür). Yaptığın görev kredi kazandırır, gün biterken yapılmayan görev kredinin yarısını düşürür. Uzun süreli görevler, `#etiketli` günlük (büyük/küçük harf fark etmez), gün/hafta/ay raporları, günlük görevler için aylık takvim, "Başarısız" işareti, ayarlanabilir Pomodoro sayacı, bildirim ve alarm, JSON yedekleme ve Türkçe/İngilizce dil seçeneği vardır. Kazandığın kredilerle aynı anda tek bir ağaç yetiştirirsin (beş aşama; her biri önce kredi, sonra görev süresi ister ve yetişen ağaçlar ormanında birikir) ya da kendi belirlediğin ödülleri alırsın. Ayarlar'dan dili değiştirebilirsin. Verilerin yalnızca telefonunda kalır.
 
 ## License
 
